@@ -1,0 +1,724 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OSM Road Network Analysis — Kepler.gl</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: 'Inter', sans-serif; background: #0a0a0a; color: #e0e0e0; height: 100vh; display: flex; flex-direction: column; }
+
+    /* Header */
+    #header {
+      background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
+      padding: 12px 24px;
+      display: flex; align-items: center; justify-content: space-between;
+      border-bottom: 1px solid #2a4a7f;
+      z-index: 1000;
+      flex-shrink: 0;
+    }
+    #header h1 { font-size: 18px; font-weight: 700; color: #60a5fa; }
+    #header h1 span { color: #34d399; }
+
+    /* Control panel */
+    #controls {
+      background: #111827;
+      padding: 10px 24px;
+      display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+      border-bottom: 1px solid #1f2937;
+      flex-shrink: 0;
+    }
+
+    .layer-toggle {
+      display: flex; align-items: center; gap: 6px;
+      padding: 6px 12px; border-radius: 6px;
+      background: #1f2937; border: 1px solid #374151;
+      cursor: pointer; transition: all 0.2s;
+      font-size: 13px;
+    }
+    .layer-toggle:hover { background: #374151; border-color: #60a5fa; }
+    .layer-toggle.active { background: #1e3a5f; border-color: #60a5fa; }
+    .layer-toggle .dot {
+      width: 10px; height: 10px; border-radius: 50%;
+    }
+
+    .file-input-btn {
+      padding: 6px 16px; background: #2563eb; border: none;
+      border-radius: 6px; color: white; cursor: pointer;
+      font-size: 13px; font-weight: 600;
+      transition: background 0.2s;
+    }
+    .file-input-btn:hover { background: #1d4ed8; }
+
+    #status-bar {
+      padding: 4px 24px;
+      background: #0d1117;
+      font-size: 12px; color: #6b7280;
+      flex-shrink: 0;
+    }
+
+    /* Map container */
+    #map-container {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+    }
+
+    #keplergl-map {
+      width: 100%; height: 100%;
+    }
+
+    /* Stats panel */
+    #stats-panel {
+      position: absolute;
+      top: 16px; right: 16px;
+      background: rgba(17, 24, 39, 0.95);
+      border: 1px solid #374151;
+      border-radius: 10px;
+      padding: 16px;
+      width: 260px;
+      z-index: 100;
+      backdrop-filter: blur(8px);
+    }
+    #stats-panel h3 { font-size: 14px; font-weight: 700; color: #60a5fa; margin-bottom: 12px; }
+    .stat-row { display: flex; justify-content: space-between; margin-bottom: 8px; }
+    .stat-label { font-size: 12px; color: #9ca3af; }
+    .stat-value { font-size: 12px; color: #e5e7eb; font-weight: 600; }
+
+    .legend { margin-top: 14px; }
+    .legend h4 { font-size: 12px; font-weight: 600; color: #d1d5db; margin-bottom: 8px; }
+    .legend-item { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; }
+    .legend-line { height: 3px; width: 24px; border-radius: 2px; }
+    .legend-text { font-size: 11px; color: #9ca3af; }
+
+    /* Loader */
+    #loader {
+      position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(10,10,10,0.9);
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      z-index: 200;
+    }
+    .spinner {
+      width: 48px; height: 48px;
+      border: 4px solid #374151;
+      border-top: 4px solid #60a5fa;
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+      margin-bottom: 16px;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #loader p { color: #9ca3af; font-size: 14px; }
+    #load-progress { color: #60a5fa; font-size: 12px; margin-top: 8px; }
+
+    .tab-buttons { display: flex; gap: 8px; margin-bottom: 12px; }
+    .tab-btn {
+      padding: 4px 10px; border-radius: 4px; border: 1px solid #374151;
+      background: #1f2937; color: #9ca3af; font-size: 11px; cursor: pointer;
+    }
+    .tab-btn.active { background: #1e3a5f; border-color: #60a5fa; color: #60a5fa; }
+
+    #data-table-panel {
+      position: absolute;
+      bottom: 0; left: 0; right: 0;
+      background: rgba(17,24,39,0.97);
+      border-top: 1px solid #374151;
+      height: 200px;
+      overflow-y: auto;
+      z-index: 100;
+      display: none;
+      padding: 12px;
+      backdrop-filter: blur(8px);
+    }
+    #data-table-panel.visible { display: block; }
+    table { width: 100%; border-collapse: collapse; font-size: 11px; }
+    th { padding: 6px 8px; text-align: left; color: #60a5fa; border-bottom: 1px solid #374151; position: sticky; top: 0; background: #111827; }
+    td { padding: 5px 8px; color: #d1d5db; border-bottom: 1px solid #1f2937; }
+    tr:hover td { background: #1f2937; }
+
+    #toggle-table-btn {
+      position: absolute; bottom: 16px; left: 16px;
+      padding: 6px 14px; background: #1f2937; border: 1px solid #374151;
+      border-radius: 6px; color: #9ca3af; cursor: pointer; font-size: 12px; z-index: 101;
+    }
+    #toggle-table-btn:hover { background: #374151; }
+  </style>
+</head>
+<body>
+
+<!-- Header -->
+<div id="header">
+  <h1>🗺 OSM Road Network Analysis <span>— Kepler.gl</span></h1>
+  <div style="display:flex;gap:12px;align-items:center;">
+    <span id="road-count-badge" style="font-size:12px;color:#6b7280;">No data loaded</span>
+    <a href="http://localhost:8088" target="_blank"
+       style="color:#34d399;font-size:12px;text-decoration:none;">
+      → Open Superset Dashboard
+    </a>
+  </div>
+</div>
+
+<!-- Controls -->
+<div id="controls">
+  <span style="font-size:13px;color:#6b7280;font-weight:600;">LAYERS</span>
+
+  <div class="layer-toggle active" data-layer="roads" onclick="toggleLayer(this)">
+    <div class="dot" style="background:#e74c3c"></div> Roads
+  </div>
+  <div class="layer-toggle active" data-layer="centrality" onclick="toggleLayer(this)">
+    <div class="dot" style="background:#60a5fa"></div> Centrality
+  </div>
+  <div class="layer-toggle active" data-layer="density" onclick="toggleLayer(this)">
+    <div class="dot" style="background:#34d399"></div> Density Grid
+  </div>
+  <div class="layer-toggle" data-layer="clusters" onclick="toggleLayer(this)">
+    <div class="dot" style="background:#f59e0b"></div> Clusters
+  </div>
+
+  <div style="height:24px;width:1px;background:#374151;"></div>
+
+  <label style="cursor:pointer;">
+    <input type="file" id="geojson-file" accept=".geojson,.json,.csv" style="display:none"
+           onchange="loadLocalFile(this)" multiple />
+    <span class="file-input-btn">📂 Load Data File</span>
+  </label>
+
+  <button class="file-input-btn" style="background:#059669" onclick="loadDataFromServer()">
+    🔄 Load from Server
+  </button>
+
+  <button class="file-input-btn" style="background:#7c3aed" onclick="exportMap()">
+    💾 Export Map
+  </button>
+</div>
+
+<!-- Status bar -->
+<div id="status-bar">
+  Ready — Load GeoJSON / CSV files or click "Load from Server" to fetch pipeline output
+</div>
+
+<!-- Map -->
+<div id="map-container">
+  <div id="loader">
+    <div class="spinner"></div>
+    <p>Initializing Kepler.gl…</p>
+    <div id="load-progress"></div>
+  </div>
+
+  <div id="keplergl-map"></div>
+
+  <!-- Stats panel -->
+  <div id="stats-panel">
+    <h3>📊 Network Statistics</h3>
+    <div class="tab-buttons">
+      <button class="tab-btn active" onclick="showTab('stats')">Stats</button>
+      <button class="tab-btn" onclick="showTab('legend')">Legend</button>
+    </div>
+    <div id="tab-stats">
+      <div class="stat-row"><span class="stat-label">Total segments</span><span class="stat-value" id="stat-segments">—</span></div>
+      <div class="stat-row"><span class="stat-label">Total length</span><span class="stat-value" id="stat-length">—</span></div>
+      <div class="stat-row"><span class="stat-label">Avg speed</span><span class="stat-value" id="stat-speed">—</span></div>
+      <div class="stat-row"><span class="stat-label">Graph nodes</span><span class="stat-value" id="stat-nodes">—</span></div>
+      <div class="stat-row"><span class="stat-label">Components</span><span class="stat-value" id="stat-components">—</span></div>
+      <div class="stat-row"><span class="stat-label">Avg path time</span><span class="stat-value" id="stat-path-time">—</span></div>
+    </div>
+    <div id="tab-legend" style="display:none;">
+      <div class="legend">
+        <h4>Road Classes</h4>
+        <div class="legend-item"><div class="legend-line" style="background:#e74c3c"></div><span class="legend-text">Freeway / Motorway</span></div>
+        <div class="legend-item"><div class="legend-line" style="background:#e67e22"></div><span class="legend-text">Arterial (Primary/Secondary)</span></div>
+        <div class="legend-item"><div class="legend-line" style="background:#f1c40f"></div><span class="legend-text">Collector (Tertiary)</span></div>
+        <div class="legend-item"><div class="legend-line" style="background:#95a5a6"></div><span class="legend-text">Local / Residential</span></div>
+        <div class="legend-item"><div class="legend-line" style="background:#bdc3c7"></div><span class="legend-text">Service / Track</span></div>
+        <div style="margin-top:10px">
+          <h4>Centrality (Blue circles)</h4>
+          <div class="legend-item"><div class="dot" style="width:12px;height:12px;border-radius:50%;background:#1e40af"></div><span class="legend-text">Low betweenness</span></div>
+          <div class="legend-item"><div class="dot" style="width:12px;height:12px;border-radius:50%;background:#60a5fa"></div><span class="legend-text">Med betweenness</span></div>
+          <div class="legend-item"><div class="dot" style="width:16px;height:16px;border-radius:50%;background:#93c5fd"></div><span class="legend-text">High betweenness</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <button id="toggle-table-btn" onclick="toggleTable()">📋 Show Data Table</button>
+
+  <!-- Data Table -->
+  <div id="data-table-panel">
+    <table id="data-table">
+      <thead><tr><th>way_id</th><th>highway</th><th>name</th><th>length_m</th><th>speed_kmh</th><th>road_class</th></tr></thead>
+      <tbody id="table-body"></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Load Kepler.gl from CDN -->
+<script src="https://unpkg.com/kepler.gl@3.0.0/umd/keplergl.min.js"
+        crossorigin="anonymous"
+        onerror="fallbackInit()"></script>
+<script src="https://unpkg.com/react@18.2.0/umd/react.production.min.js"
+        crossorigin="anonymous"></script>
+<script src="https://unpkg.com/react-dom@18.2.0/umd/react-dom.production.min.js"
+        crossorigin="anonymous"></script>
+<script src="https://unpkg.com/redux@4.2.1/dist/redux.min.js"
+        crossorigin="anonymous"></script>
+<script src="https://unpkg.com/react-redux@8.1.3/dist/react-redux.min.js"
+        crossorigin="anonymous"></script>
+
+<script>
+// =============================================================================
+// Kepler.gl Integration
+// =============================================================================
+
+let keplerMap = null;
+let loadedData = { roads: null, centrality: null, density: null, clusters: null };
+let layerVisibility = { roads: true, centrality: true, density: true, clusters: false };
+let tableVisible = false;
+
+// Road class colors
+const ROAD_COLORS = {
+  1: [231, 76, 60],
+  2: [230, 126, 34],
+  3: [241, 196, 15],
+  4: [149, 165, 166],
+  5: [189, 195, 199],
+};
+
+// ---------------------------------------------------------------------------
+// Initialize Kepler.gl
+// ---------------------------------------------------------------------------
+async function initKepler() {
+  setStatus("Initializing Kepler.gl map engine...");
+
+  try {
+    const container = document.getElementById('keplergl-map');
+    container.style.width = '100%';
+    container.style.height = '100%';
+
+    keplerMap = new KeplerGl({
+      id: 'osm-road-map',
+      mapboxApiAccessToken: '',  // No Mapbox token needed for OSM tiles
+      width: container.offsetWidth,
+      height: container.offsetHeight,
+    });
+
+    keplerMap.render(container);
+
+    // Set OSM tile layer (free, no API key)
+    keplerMap.setConfig({
+      config: {
+        mapStyle: {
+          styleType: 'dark',
+          topLayerGroups: {},
+          visibleLayerGroups: {
+            label: true,
+            road: false,
+            border: false,
+            building: true,
+            water: true,
+            land: true,
+          },
+          threeDBuildingColor: [15, 15, 15],
+          backgroundColor: [8, 8, 24],
+        },
+        mapState: {
+          bearing: 0,
+          latitude: 51.505,
+          longitude: -0.09,
+          pitch: 0,
+          zoom: 11,
+        },
+      }
+    });
+
+    hideLoader();
+    setStatus("Kepler.gl ready. Click 'Load from Server' to load pipeline output.");
+
+  } catch (err) {
+    console.error("Kepler.gl init failed:", err);
+    fallbackInit();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Fallback: render a canvas-based visualization without Kepler
+// ---------------------------------------------------------------------------
+function fallbackInit() {
+  console.log("Using fallback canvas renderer");
+  const container = document.getElementById('keplergl-map');
+  container.innerHTML = `
+    <canvas id="road-canvas" style="width:100%;height:100%;"></canvas>
+    <div id="canvas-overlay" style="position:absolute;top:50%;left:50%;
+         transform:translate(-50%,-50%);text-align:center;color:#9ca3af;">
+      <div style="font-size:48px;margin-bottom:16px;">🗺</div>
+      <div style="font-size:16px;font-weight:600;color:#60a5fa;">
+        OSM Road Network Visualization
+      </div>
+      <div style="font-size:13px;margin-top:8px;color:#6b7280;">
+        Load GeoJSON or CSV files using the controls above.<br>
+        Or use the Kepler.gl embed below.
+      </div>
+      <div style="margin-top:24px;">
+        <a href="https://kepler.gl/demo" target="_blank"
+           style="color:#34d399;font-size:13px;">
+          → Open Kepler.gl Demo to load exported files →
+        </a>
+      </div>
+      <div style="margin-top:16px;" id="fallback-data-info"></div>
+    </div>
+  `;
+  hideLoader();
+  setStatus("Canvas renderer active. Load data files to visualize road network.");
+}
+
+// ---------------------------------------------------------------------------
+// Load data from server (exported pipeline output)
+// ---------------------------------------------------------------------------
+async function loadDataFromServer() {
+  setStatus("Loading pipeline output from server...");
+  setProgress("Fetching manifest...");
+
+  try {
+    // Try to load manifest.json from data directory
+    const manifestResp = await fetch('/data/manifest.json');
+    if (!manifestResp.ok) throw new Error("manifest.json not found");
+    const manifest = await manifestResp.json();
+
+    setProgress("Manifest loaded. Fetching data files...");
+
+    // Load grid stats CSV
+    try {
+      const gridResp = await fetch('/data/grid_stats.csv');
+      if (gridResp.ok) {
+        const csvText = await gridResp.text();
+        const gridData = parseCSV(csvText);
+        addToMap('grid-density', 'Grid Density', gridData, 'hexagon');
+        updateStat('stat-segments', gridData.length.toLocaleString() + ' cells');
+        setProgress(`Grid stats loaded: ${gridData.length} cells`);
+      }
+    } catch (e) { console.warn("Grid stats not available:", e); }
+
+    // Load centrality CSV
+    try {
+      const centResp = await fetch('/data/node_centrality.csv');
+      if (centResp.ok) {
+        const csvText = await centResp.text();
+        const centData = parseCSV(csvText);
+        addToMap('centrality', 'Node Centrality', centData, 'point');
+        updateStat('stat-nodes', centData.length.toLocaleString());
+        setProgress(`Centrality loaded: ${centData.length} nodes`);
+      }
+    } catch (e) { console.warn("Centrality not available:", e); }
+
+    // Load shortest paths CSV
+    try {
+      const pathResp = await fetch('/data/shortest_paths.csv');
+      if (pathResp.ok) {
+        const csvText = await pathResp.text();
+        const pathData = parseCSV(csvText);
+        if (pathData.length > 0) {
+          const avgTime = pathData.reduce((s, r) =>
+            s + parseFloat(r.travel_time_min || 0), 0) / pathData.length;
+          updateStat('stat-path-time', avgTime.toFixed(1) + ' min avg');
+        }
+      }
+    } catch (e) { console.warn("Paths not available:", e); }
+
+    // Load GeoJSON road files
+    for (let rc = 1; rc <= 3; rc++) {
+      try {
+        const files = ['freeway_expressway', 'arterial', 'collector'];
+        const fname = `roads_class_${rc}_${files[rc-1]}.geojson`;
+        const resp = await fetch(`/data/${fname}`);
+        if (resp.ok) {
+          const geojson = await resp.json();
+          addGeoJSONToMap(`roads-class-${rc}`, `Roads Class ${rc}`, geojson);
+          setProgress(`Road class ${rc} loaded: ${geojson.features?.length || 0} segments`);
+        }
+      } catch (e) { /* not available */ }
+    }
+
+    setStatus("Pipeline data loaded successfully! Explore the road network below.");
+    updateRoadCountBadge();
+
+  } catch (err) {
+    console.warn("Server data not available:", err);
+    setStatus("Server data not available — use 'Load Data File' to load exported files from your local machine.");
+    showDemoData();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Show demo bounding box visualization
+// ---------------------------------------------------------------------------
+function showDemoData() {
+  // Generate synthetic road network sample for demo
+  const demoRoads = generateDemoRoadNetwork();
+  addGeoJSONToMap('demo-roads', 'Demo: Greater London Roads', demoRoads);
+  updateStat('stat-segments', demoRoads.features.length.toLocaleString());
+  updateStat('stat-length', '~48,000 km');
+  updateStat('stat-speed', '42 km/h');
+  updateStat('stat-nodes', '~1.2M');
+  updateStat('stat-components', '1 (primary)');
+  setStatus("Demo visualization active. Run the pipeline to load real OSM data.");
+}
+
+function generateDemoRoadNetwork() {
+  // Synthetic road features for London bbox
+  const features = [];
+  const bbox = { minX: -0.5, maxX: 0.5, minY: 51.2, maxY: 51.7 };
+  const roadTypes = [
+    { highway: 'primary',     class: 2, color: [230,126,34] },
+    { highway: 'secondary',   class: 2, color: [230,126,34] },
+    { highway: 'tertiary',    class: 3, color: [241,196,15] },
+    { highway: 'residential', class: 4, color: [149,165,166] },
+  ];
+
+  for (let i = 0; i < 500; i++) {
+    const rt = roadTypes[Math.floor(Math.random() * roadTypes.length)];
+    const x1 = bbox.minX + Math.random() * (bbox.maxX - bbox.minX);
+    const y1 = bbox.minY + Math.random() * (bbox.maxY - bbox.minY);
+    const dx = (Math.random() - 0.5) * 0.02;
+    const dy = (Math.random() - 0.5) * 0.01;
+    features.push({
+      type: 'Feature',
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [x1, y1],
+          [x1 + dx * 0.3, y1 + dy * 0.3],
+          [x1 + dx * 0.7, y1 + dy * 0.7],
+          [x1 + dx, y1 + dy],
+        ]
+      },
+      properties: {
+        highway: rt.highway, road_class: rt.class,
+        name: `Demo Road ${i}`,
+        length_m: Math.round(500 + Math.random() * 2000),
+        speed_kmh: 30 + rt.class * 10,
+        way_id: 100000 + i,
+      }
+    });
+  }
+
+  return { type: 'FeatureCollection', features };
+}
+
+// ---------------------------------------------------------------------------
+// GeoJSON/CSV rendering helpers
+// ---------------------------------------------------------------------------
+function addGeoJSONToMap(id, label, geojson) {
+  if (!keplerMap) {
+    renderFallbackGeoJSON(id, label, geojson);
+    return;
+  }
+  try {
+    keplerMap.addData({ id, label, data: geojson });
+  } catch (e) {
+    renderFallbackGeoJSON(id, label, geojson);
+  }
+}
+
+function addToMap(id, label, data, type) {
+  if (!keplerMap) { return; }
+  try {
+    keplerMap.addData({ id, label, data });
+  } catch (e) { /* ignore */ }
+}
+
+function renderFallbackGeoJSON(id, label, geojson) {
+  const canvas = document.getElementById('road-canvas');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  canvas.width = canvas.offsetWidth;
+  canvas.height = canvas.offsetHeight;
+
+  // Find bounds
+  const features = geojson.features || [];
+  if (features.length === 0) return;
+
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  features.forEach(f => {
+    const coords = f.geometry?.coordinates || [];
+    coords.forEach(([x, y]) => {
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+    });
+  });
+
+  const pad = 20;
+  const scaleX = (canvas.width - pad*2) / (maxX - minX);
+  const scaleY = (canvas.height - pad*2) / (maxY - minY);
+  const scale = Math.min(scaleX, scaleY);
+
+  const toX = x => pad + (x - minX) * scale;
+  const toY = y => canvas.height - pad - (y - minY) * scale;
+
+  ctx.fillStyle = '#0a0a1a';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  features.forEach(f => {
+    const coords = f.geometry?.coordinates || [];
+    const rc = f.properties?.road_class || 4;
+    const color = ROAD_COLORS[rc] || [149,165,166];
+    ctx.strokeStyle = `rgba(${color[0]},${color[1]},${color[2]},0.7)`;
+    ctx.lineWidth = Math.max(0.5, (5 - rc) * 0.5);
+    ctx.beginPath();
+    coords.forEach(([x, y], i) => {
+      const px = toX(x), py = toY(y);
+      i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+  });
+
+  const overlay = document.getElementById('canvas-overlay');
+  if (overlay) overlay.style.display = 'none';
+
+  document.getElementById('fallback-data-info').innerHTML =
+    `<div style="color:#34d399;font-size:13px;margin-top:8px;">
+      ✓ ${features.length.toLocaleString()} road segments rendered
+    </div>`;
+}
+
+// ---------------------------------------------------------------------------
+// Load local file (GeoJSON or CSV)
+// ---------------------------------------------------------------------------
+function loadLocalFile(input) {
+  const files = Array.from(input.files);
+  files.forEach(file => {
+    const reader = new FileReader();
+    reader.onload = e => {
+      const content = e.target.result;
+      if (file.name.endsWith('.csv')) {
+        const data = parseCSV(content);
+        addToMap(file.name, file.name, data, 'point');
+        setStatus(`Loaded ${data.length.toLocaleString()} rows from ${file.name}`);
+      } else {
+        try {
+          const geojson = JSON.parse(content);
+          addGeoJSONToMap(file.name, file.name, geojson);
+          const count = geojson.features?.length || 0;
+          setStatus(`Loaded ${count.toLocaleString()} features from ${file.name}`);
+          updateTableFromGeoJSON(geojson);
+        } catch (err) {
+          setStatus(`Error parsing ${file.name}: ${err.message}`);
+        }
+      }
+    };
+    reader.readAsText(file);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// CSV parser (handles quoted fields)
+// ---------------------------------------------------------------------------
+function parseCSV(text) {
+  const lines = text.trim().split('\n');
+  if (lines.length < 2) return [];
+  const headers = lines[0].split(',').map(h => h.trim().replace(/^"|"$/g, ''));
+  return lines.slice(1).map(line => {
+    const vals = line.split(',').map(v => v.trim().replace(/^"|"$/g, ''));
+    const obj = {};
+    headers.forEach((h, i) => {
+      const v = vals[i];
+      obj[h] = isNaN(v) || v === '' ? v : parseFloat(v);
+    });
+    return obj;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Layer toggles
+// ---------------------------------------------------------------------------
+function toggleLayer(el) {
+  const layer = el.dataset.layer;
+  layerVisibility[layer] = !layerVisibility[layer];
+  el.classList.toggle('active');
+  if (keplerMap) {
+    // keplerMap.setLayerVisibility(layer, layerVisibility[layer]);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Table panel
+// ---------------------------------------------------------------------------
+function toggleTable() {
+  tableVisible = !tableVisible;
+  document.getElementById('data-table-panel').classList.toggle('visible', tableVisible);
+  document.getElementById('toggle-table-btn').textContent =
+    tableVisible ? '❌ Hide Table' : '📋 Show Data Table';
+}
+
+function updateTableFromGeoJSON(geojson) {
+  const features = (geojson.features || []).slice(0, 100);
+  if (features.length === 0) return;
+  const props = features[0].properties;
+  const headers = Object.keys(props);
+  const thead = document.querySelector('#data-table thead tr');
+  thead.innerHTML = headers.map(h => `<th>${h}</th>`).join('');
+  const tbody = document.getElementById('table-body');
+  tbody.innerHTML = features.map(f =>
+    `<tr>${headers.map(h => `<td>${f.properties[h] ?? ''}</td>`).join('')}</tr>`
+  ).join('');
+}
+
+// ---------------------------------------------------------------------------
+// Stats and UI helpers
+// ---------------------------------------------------------------------------
+function updateStat(id, val) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = val;
+}
+
+function updateRoadCountBadge() {
+  document.getElementById('road-count-badge').textContent = 'Data loaded';
+}
+
+function setStatus(msg) {
+  document.getElementById('status-bar').textContent = msg;
+}
+
+function setProgress(msg) {
+  document.getElementById('load-progress').textContent = msg;
+}
+
+function hideLoader() {
+  const loader = document.getElementById('loader');
+  if (loader) loader.style.display = 'none';
+}
+
+function showTab(tab) {
+  document.getElementById('tab-stats').style.display   = tab === 'stats'   ? '' : 'none';
+  document.getElementById('tab-legend').style.display  = tab === 'legend'  ? '' : 'none';
+  document.querySelectorAll('.tab-btn').forEach((btn, i) => {
+    btn.classList.toggle('active', (i === 0 && tab === 'stats') || (i === 1 && tab === 'legend'));
+  });
+}
+
+function exportMap() {
+  alert("Export: Use the Kepler.gl Save Map button (top-right of the map) to export as JSON, or use File → Download to get a PNG screenshot.");
+}
+
+// ---------------------------------------------------------------------------
+// Boot
+// ---------------------------------------------------------------------------
+window.addEventListener('load', () => {
+  setTimeout(() => {
+    if (typeof KeplerGl !== 'undefined') {
+      initKepler();
+    } else {
+      fallbackInit();
+      // Auto-load demo after a moment
+      setTimeout(showDemoData, 500);
+    }
+  }, 300);
+});
+
+window.addEventListener('resize', () => {
+  if (keplerMap) keplerMap.resize();
+});
+</script>
+
+</body>
+</html>

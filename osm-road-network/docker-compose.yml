@@ -1,0 +1,324 @@
+# =============================================================================
+# OSM Geospatial Road Network Analysis Stack
+# Services: HDFS, Spark, PostGIS, Superset, Kepler.gl proxy
+# =============================================================================
+
+networks:
+  osm-net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
+
+volumes:
+  hdfs-namenode:
+  hdfs-datanode1:
+  hdfs-datanode2:
+  postgis-data:
+  superset-data:
+  spark-logs:
+  osm-input:
+  osm-output:
+
+services:
+
+  # ---------------------------------------------------------------------------
+  # HDFS NameNode
+  # ---------------------------------------------------------------------------
+  namenode:
+    image: bde2020/hadoop-namenode:2.0.0-hadoop3.2.1-java8
+    container_name: osm-namenode
+    hostname: namenode
+    restart: unless-stopped
+    ports:
+      - "9870:9870"   # NameNode Web UI
+      - "9000:9000"   # HDFS RPC
+    volumes:
+      - hdfs-namenode:/hadoop/dfs/name
+      - osm-input:/osm-input
+      - osm-output:/osm-output
+      - ./hdfs-config/core-site.xml:/etc/hadoop/core-site.xml
+      - ./hdfs-config/hdfs-site.xml:/etc/hadoop/hdfs-site.xml
+    environment:
+      CLUSTER_NAME: osm-cluster
+      CORE_CONF_fs_defaultFS: hdfs://namenode:9000
+      CORE_CONF_hadoop_http_staticuser_user: root
+      HDFS_CONF_dfs_replication: 2
+      HDFS_CONF_dfs_namenode_datanode_registration_ip___hostname___check: "false"
+    networks:
+      osm-net:
+        ipv4_address: 172.28.0.10
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9870"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 90s
+
+  # ---------------------------------------------------------------------------
+  # HDFS DataNode 1
+  # ---------------------------------------------------------------------------
+  datanode1:
+    image: bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8
+    container_name: osm-datanode1
+    hostname: datanode1
+    restart: unless-stopped
+    ports:
+      - "9864:9864"
+    volumes:
+      - hdfs-datanode1:/hadoop/dfs/data
+      - ./hdfs-config/core-site.xml:/etc/hadoop/core-site.xml
+      - ./hdfs-config/hdfs-site.xml:/etc/hadoop/hdfs-site.xml
+    environment:
+      SERVICE_PRECONDITION: "namenode:9870"
+      CORE_CONF_fs_defaultFS: hdfs://namenode:9000
+      HDFS_CONF_dfs_replication: 2
+      HDFS_CONF_dfs_datanode_data_dir: /hadoop/dfs/data
+    depends_on:
+      namenode:
+        condition: service_healthy
+    networks:
+      osm-net:
+        ipv4_address: 172.28.0.11
+
+  # ---------------------------------------------------------------------------
+  # HDFS DataNode 2
+  # ---------------------------------------------------------------------------
+  datanode2:
+    image: bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8
+    container_name: osm-datanode2
+    hostname: datanode2
+    restart: unless-stopped
+    ports:
+      - "9865:9864"
+    volumes:
+      - hdfs-datanode2:/hadoop/dfs/data
+      - ./hdfs-config/core-site.xml:/etc/hadoop/core-site.xml
+      - ./hdfs-config/hdfs-site.xml:/etc/hadoop/hdfs-site.xml
+    environment:
+      SERVICE_PRECONDITION: "namenode:9870"
+      CORE_CONF_fs_defaultFS: hdfs://namenode:9000
+      HDFS_CONF_dfs_replication: 2
+      HDFS_CONF_dfs_datanode_data_dir: /hadoop/dfs/data
+    depends_on:
+      namenode:
+        condition: service_healthy
+    networks:
+      osm-net:
+        ipv4_address: 172.28.0.12
+
+  # ---------------------------------------------------------------------------
+  # Spark Master
+  # ---------------------------------------------------------------------------
+  spark-master:
+    build:
+      context: ./spark
+      dockerfile: Dockerfile
+    image: osm-spark:latest
+    container_name: osm-spark-master
+    hostname: spark-master
+    restart: unless-stopped
+    ports:
+      - "8080:8080"   # Spark Master Web UI
+      - "7077:7077"   # Spark Master RPC
+      - "4040:4040"   # Spark App UI
+    volumes:
+      - spark-logs:/opt/spark/logs
+      - osm-input:/osm-input
+      - osm-output:/osm-output
+      - ./spark/jobs:/opt/spark/jobs
+      - ./spark/conf/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf
+    environment:
+      SPARK_MODE: master
+      SPARK_MASTER_HOST: spark-master
+      SPARK_MASTER_PORT: 7077
+      SPARK_RPC_AUTHENTICATION_ENABLED: "no"
+      SPARK_RPC_ENCRYPTION_ENABLED: "no"
+      HADOOP_CONF_DIR: /opt/hadoop/etc/hadoop
+      CORE_CONF_fs_defaultFS: hdfs://namenode:9000
+    depends_on:
+      namenode:
+        condition: service_healthy
+    networks:
+      osm-net:
+        ipv4_address: 172.28.0.20
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+  # ---------------------------------------------------------------------------
+  # Spark Worker 1
+  # ---------------------------------------------------------------------------
+  spark-worker1:
+    image: osm-spark:latest
+    container_name: osm-spark-worker1
+    hostname: spark-worker1
+    restart: unless-stopped
+    ports:
+      - "8081:8081"
+    volumes:
+      - spark-logs:/opt/spark/logs
+      - osm-input:/osm-input
+      - osm-output:/osm-output
+      - ./spark/jobs:/opt/spark/jobs
+    environment:
+      SPARK_MODE: worker
+      SPARK_MASTER_URL: spark://spark-master:7077
+      SPARK_WORKER_MEMORY: 4G
+      SPARK_WORKER_CORES: 4
+      CORE_CONF_fs_defaultFS: hdfs://namenode:9000
+    depends_on:
+      spark-master:
+        condition: service_healthy
+    networks:
+      osm-net:
+        ipv4_address: 172.28.0.21
+
+  # ---------------------------------------------------------------------------
+  # Spark Worker 2
+  # ---------------------------------------------------------------------------
+  spark-worker2:
+    image: osm-spark:latest
+    container_name: osm-spark-worker2
+    hostname: spark-worker2
+    restart: unless-stopped
+    ports:
+      - "8082:8081"
+    volumes:
+      - spark-logs:/opt/spark/logs
+      - osm-input:/osm-input
+      - osm-output:/osm-output
+      - ./spark/jobs:/opt/spark/jobs
+    environment:
+      SPARK_MODE: worker
+      SPARK_MASTER_URL: spark://spark-master:7077
+      SPARK_WORKER_MEMORY: 4G
+      SPARK_WORKER_CORES: 4
+      CORE_CONF_fs_defaultFS: hdfs://namenode:9000
+    depends_on:
+      spark-master:
+        condition: service_healthy
+    networks:
+      osm-net:
+        ipv4_address: 172.28.0.22
+
+  # ---------------------------------------------------------------------------
+  # PostGIS (PostgreSQL + PostGIS)
+  # ---------------------------------------------------------------------------
+  postgis:
+    build:
+      context: ./postgis
+      dockerfile: Dockerfile
+    image: osm-postgis:latest
+    container_name: osm-postgis
+    hostname: postgis
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgis-data:/var/lib/postgresql/data
+      - ./postgis/init:/docker-entrypoint-initdb.d
+      - ./postgis/sql:/sql
+    environment:
+      POSTGRES_DB: osmdb
+      POSTGRES_USER: osmuser
+      POSTGRES_PASSWORD: osmpassword
+      PGDATA: /var/lib/postgresql/data/pgdata
+    networks:
+      osm-net:
+        ipv4_address: 172.28.0.30
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U osmuser -d osmdb"]
+      interval: 10s
+      start_period: 60s
+      timeout: 5s
+      retries: 10
+
+  # ---------------------------------------------------------------------------
+  # Apache Superset
+  # ---------------------------------------------------------------------------
+  superset:
+    image: apache/superset:latest
+    container_name: osm-superset
+    hostname: superset
+    restart: unless-stopped
+    ports:
+      - "8088:8088"
+    volumes:
+      - superset-data:/app/superset_home
+      - ./superset/superset_config.py:/app/pythonpath/superset_config.py
+      - ./superset/dashboards:/app/dashboards
+      - ./superset/init_superset.sh:/app/init_superset.sh
+    entrypoint: ["/bin/bash", "/app/init_superset.sh"]
+    environment:
+      SUPERSET_SECRET_KEY: "osm_superset_secret_key_change_in_production"
+      DATABASE_URL: postgresql+psycopg2://osmuser:osmpassword@postgis:5432/osmdb
+      PYTHONPATH: /app/pythonpath
+      FLASK_ENV: production
+    depends_on:
+      postgis:
+        condition: service_healthy
+    networks:
+      osm-net:
+        ipv4_address: 172.28.0.40
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8088/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+
+  # ---------------------------------------------------------------------------
+  # Kepler.gl Web Server (nginx serving the Kepler.gl app)
+  # ---------------------------------------------------------------------------
+  kepler:
+    build:
+      context: ./kepler
+      dockerfile: Dockerfile
+    image: osm-kepler:latest
+    container_name: osm-kepler
+    hostname: kepler
+    restart: unless-stopped
+    ports:
+      - "3000:80"
+    volumes:
+      - osm-output:/usr/share/nginx/html/data:ro
+      - ./kepler/nginx.conf:/etc/nginx/conf.d/default.conf
+      - ./kepler/app:/usr/share/nginx/html/app
+    depends_on:
+      - postgis
+    networks:
+      osm-net:
+        ipv4_address: 172.28.0.50
+
+  # ---------------------------------------------------------------------------
+  # Pipeline Orchestrator (runs the full ETL pipeline)
+  # ---------------------------------------------------------------------------
+  pipeline:
+    image: osm-spark:latest
+    container_name: osm-pipeline
+    hostname: pipeline
+    volumes:
+      - osm-input:/osm-input
+      - osm-output:/osm-output
+      - ./spark/jobs:/opt/spark/jobs
+      - ./scripts:/scripts
+    environment:
+      SPARK_MASTER_URL: spark://spark-master:7077
+      HDFS_URL: hdfs://namenode:9000
+      POSTGIS_URL: jdbc:postgresql://postgis:5432/osmdb
+      POSTGIS_USER: osmuser
+      POSTGIS_PASSWORD: osmpassword
+      CORE_CONF_fs_defaultFS: hdfs://namenode:9000
+    depends_on:
+      - spark-master
+      - postgis
+      - namenode
+    command: ["/bin/bash", "/scripts/wait-and-run.sh"]
+    profiles:
+      - pipeline
+    networks:
+      osm-net:
+        ipv4_address: 172.28.0.60

@@ -1,0 +1,18 @@
+# Large data files
+osm-input/
+osm-output/
+*.osm
+*.osm.pbf
+*.parquet
+
+# Docker volumes
+volumes/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.env
+
+# Logs
+*.log
